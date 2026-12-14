@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Advent of Code inputs (nie publikujemy)
+inputs/
