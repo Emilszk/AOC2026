@@ -1,39 +1,25 @@
-import re
-from common import read_input
+lines = open("inputs/day08.txt").read().splitlines()
+seed = lines[0].split()[-1]
+start = int(lines[1].split()[-1])
+length = int(lines[2].split()[-1])
 
-def parse(text):
-    seed = re.search(r'Seed:\s*(\S+)', text)[1]
-    start = int(re.search(r'start:\s*(\d+)', text)[1])
-    length = int(re.search(r'length:\s*(\d+)', text)[1])
-    return seed, start, length
 
-def password(seed, start, length):
-    """L(n) = len(seed) + n(n+1)/2 is the length after step n. A letter at index i >= len(seed)
-    was appended in step n (L(n-1) <= i < L(n)) as the k-th copied letter, k = i - L(n-1),
-    which is a copy of index (n-1) + (n-1-k). Follow that chain back into the seed."""
-    from math import isqrt
-    s0 = len(seed)
-    L = lambda n: s0 + n * (n + 1) // 2
-    def step_of(i):
-        n = max(1, (isqrt(8 * (i - s0) + 1) - 1) // 2)
-        while L(n) <= i: n += 1
-        while n > 1 and L(n - 1) > i: n -= 1
-        return n
-    def char(i):  # 0-indexed
-        while i >= s0:
-            n = step_of(i)
-            k = i - L(n - 1)
-            i = (n - 1) + (n - 1 - k)
-        return seed[i]
-    return ''.join(char(i) for i in range(start - 1, start - 1 + length))
+def letter(i):
+    # i is 0-based. After step n the string has len(seed) + n*(n+1)/2 letters.
+    while i >= len(seed):
+        n = int(((8 * (i - len(seed)) + 1) ** 0.5 - 1) / 2)  # rough guess, then fix it
+        while len(seed) + n * (n + 1) // 2 <= i:
+            n += 1
+        while len(seed) + (n - 1) * n // 2 > i:
+            n -= 1
+        k = i - (len(seed) + (n - 1) * n // 2)  # k-th letter added in step n
+        i = (n - 1) + (n - 1 - k)                # it was copied from here
+    return seed[i]
 
-def part1(text):
-    return password(*parse(text))
 
-def part2(text):
-    seed, start, length = parse(text)
-    return password(seed, start + 100000000000000, length)
+def password(start):
+    return "".join(letter(i) for i in range(start - 1, start - 1 + length))
 
-if __name__ == "__main__":
-    t = read_input(8)
-    print(part1(t)); print(part2(t))
+
+print(password(start))
+print(password(start + 100000000000000))

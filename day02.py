@@ -1,28 +1,29 @@
-from common import read_input
-COL = "roygbv"
+colors = "roygbv"
+program = open("inputs/day02.txt").read().strip()
 
-def part1(text):
-    pos, total = 0, 0
-    for ch in text.strip():
-        if ch not in COL: continue
-        d = (COL.index(ch) - pos - 1) % 6 + 1
-        total += d
-        pos = (pos + d) % 6
-    return total
 
-def part2(text):
-    from collections import Counter
-    left = Counter(ch for ch in text if ch in COL)
-    pos, total = 0, 0
-    for _ in range(sum(left.values())):
-        # the instruction with the largest distance: same colour (6), then pos-1 (5), ...
-        for d in range(6, 0, -1):
-            ch = COL[(pos + d) % 6]
-            if left[ch]:
-                left[ch] -= 1; total += d; pos = (pos + d) % 6
-                break
-    return total
+def dist(pos, c):
+    # how far is the next waypoint with colour c
+    return (colors.index(c) - pos - 1) % 6 + 1
 
-if __name__ == "__main__":
-    t = read_input(2)
-    print(part1(t)); print(part2(t))
+
+# part 1
+pos = 0
+total = 0
+for c in program:
+    d = dist(pos, c)
+    total += d
+    pos = (pos + d) % 6
+print(total)
+
+# part 2 - always pick the instruction that moves the furthest
+left = {c: program.count(c) for c in colors}
+pos = 0
+total = 0
+for _ in range(len(program)):
+    best = max((c for c in colors if left[c] > 0), key=lambda c: dist(pos, c))
+    d = dist(pos, best)
+    left[best] -= 1
+    total += d
+    pos = (pos + d) % 6
+print(total)

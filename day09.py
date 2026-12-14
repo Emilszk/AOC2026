@@ -1,117 +1,127 @@
-from collections import defaultdict
-from common import read_input
-# directions: 0=up 1=right 2=down 3=left
-SHAPES = {'|': {0, 2}, '-': {1, 3}, 'F': {1, 2}, '7': {2, 3}, 'L': {0, 1}, 'J': {0, 3}}
-COST = {'|': 2, '-': 3, 'F': 5, '7': 7, 'L': 11, 'J': 13}
-D = [(-1, 0), (0, 1), (1, 0), (0, -1)]
+# pip install python-sat   (needed for part 2)
+from pysat.solvers import Cadical153
 
-def solve(grid):
-    H, W = len(grid), len(grid[0])
-    cand = {}
-    for r in range(H):
-        for c in range(W):
-            ch = grid[r][c]
-            if ch == '#': continue
-            cand[(r, c)] = set(SHAPES) if ch == '.' else {ch}
-    def nb_can(p, d, want):  # can neighbour in dir d have connection-back == want?
-        q = (p[0] + D[d][0], p[1] + D[d][1])
-        if q not in cand:
-            return not want
-        back = (d + 2) % 4
-        return any((back in SHAPES[s]) == want for s in cand[q])
-    changed = True
-    while changed:
-        changed = False
-        for p, cs in cand.items():
-            if len(cs) == 1 and grid[p[0]][p[1]] != '.': continue
-            new = {s for s in cs if all(nb_can(p, d, d in SHAPES[s]) for d in range(4))}
-            if new != cs:
-                assert new, p
-                cand[p] = new; changed = True
-    out = [list(row) for row in grid]
-    total = 0
-    for (r, c), cs in cand.items():
-        if len(cs) == 1:
-            s = next(iter(cs)); out[r][c] = s
-            total += COST[s] * (1 + r + 1000 * c)
-    return total, [''.join(r) for r in out]
+grid = open("inputs/day09.txt").read().split()
+H, W = len(grid), len(grid[0])
 
-def part1(text):
-    return solve([l for l in text.splitlines() if l.strip()])[0]
+UP, RIGHT, DOWN, LEFT = 0, 1, 2, 3
+STEP = [(-1, 0), (0, 1), (1, 0), (0, -1)]
+SHAPES = {"|": {UP, DOWN}, "-": {LEFT, RIGHT}, "F": {RIGHT, DOWN},
+          "7": {DOWN, LEFT}, "L": {UP, RIGHT}, "J": {UP, LEFT}}
+COST = {"|": 2, "-": 3, "F": 5, "7": 7, "L": 11, "J": 13}
 
-def full_loop(grid):
-    """Every non-# tile becomes a trace and all traces form one closed loop.
-    SAT model: one boolean per edge between neighbouring open tiles; each tile has exactly the
-    two edges of its shape (fixed tiles) or exactly two edges (damaged tiles). Sub-loops are
-    cut away lazily: whenever the solution splits into several cycles, add a clause saying
-    some edge must leave one of them."""
-    from pysat.solvers import Cadical153
-    from itertools import combinations
-    H, W = len(grid), len(grid[0])
-    open_ = {(r, c) for r in range(H) for c in range(W) if grid[r][c] != '#'}
-    var = {}
-    def e(p, q):
-        k = (p, q) if p < q else (q, p)
-        if k not in var: var[k] = len(var) + 1
-        return var[k]
-    clauses = []
-    for p in open_:
-        inc = []   # (direction, var or None if impossible)
-        for d, (dr, dc) in enumerate(D):
-            q = (p[0] + dr, p[1] + dc)
-            inc.append((d, e(p, q) if q in open_ else None))
-        ch = grid[p[0]][p[1]]
-        if ch != '.':
-            for d, v in inc:
-                want = d in SHAPES[ch]
-                if v is None:
-                    assert not want, (p, ch)
-                else:
-                    clauses.append([v] if want else [-v])
-        else:
-            vs = [v for _, v in inc if v is not None]
-            # exactly two of vs
-            for a, b, c in combinations(vs, 3):
-                clauses.append([-a, -b, -c])
-            for skip in combinations(vs, len(vs) - 1):       # at least 2: any n-1 contain one
-                clauses.append(list(skip))
-            if len(vs) < 2:
-                clauses.append([])
-    inv = {v: k for k, v in var.items()}
-    with Cadical153(bootstrap_with=clauses) as S:
-        while True:
-            assert S.solve(), "no loop"
-            on = [inv[v] for v in S.get_model() if v > 0]
-            adj = defaultdict(list)
-            for p, q in on:
-                adj[p].append(q); adj[q].append(p)
-            seen, comps = set(), []
-            for p in open_:
-                if p in seen: continue
-                comp, stack = set(), [p]
-                while stack:
-                    u = stack.pop()
-                    if u in comp: continue
-                    comp.add(u); stack.extend(adj[u])
-                seen |= comp; comps.append(comp)
-            if len(comps) == 1:
-                break
-            for comp in comps:
-                cut = [var[k] for k in ((min(p, q), max(p, q)) for p in comp
-                       for q in ((p[0]+dr, p[1]+dc) for dr, dc in D) if q in open_ and q not in comp)]
-                S.add_clause(cut)
-    shape_of = {frozenset(v): k for k, v in SHAPES.items()}
-    total, out = 0, [list(r) for r in grid]
-    for p in open_:
-        dirs = frozenset(d for d, (dr, dc) in enumerate(D) if (p[0]+dr, p[1]+dc) in adj[p])
-        ch = shape_of[dirs]
-        out[p[0]][p[1]] = ch
-        total += COST[ch] * (1 + p[0] + 1000 * p[1])
-    return total, [''.join(r) for r in out]
 
-def part2(text):
-    return full_loop([l for l in text.splitlines() if l.strip()])[0]
+def neighbour(r, c, d):
+    r2, c2 = r + STEP[d][0], c + STEP[d][1]
+    if 0 <= r2 < H and 0 <= c2 < W and grid[r2][c2] != "#":
+        return (r2, c2)
+    return None
 
-if __name__ == "__main__":
-    t = read_input(9)
-    print(part1(t)); print(part2(t))
+
+def print_time(shape_of):
+    return sum(COST[s] * (1 + r + 1000 * c) for (r, c), s in shape_of.items())
+
+
+# part 1 - keep a list of possible shapes for every damaged tile and cross out
+# shapes that can't connect with the neighbours, until nothing changes
+options = {}
+for r in range(H):
+    for c in range(W):
+        if grid[r][c] == ".":
+            options[(r, c)] = set(SHAPES)
+        elif grid[r][c] != "#":
+            options[(r, c)] = {grid[r][c]}
+
+
+def possible(r, c, d, connect):
+    # can the neighbour in direction d connect back to us (connect=True) / not connect (False)?
+    nb = neighbour(r, c, d)
+    if nb is None:
+        return not connect
+    back = (d + 2) % 4
+    return any((back in SHAPES[s]) == connect for s in options[nb])
+
+
+changed = True
+while changed:
+    changed = False
+    for (r, c), opts in options.items():
+        good = {s for s in opts if all(possible(r, c, d, d in SHAPES[s]) for d in range(4))}
+        if good != opts:
+            options[(r, c)] = good
+            changed = True
+
+print(print_time({p: next(iter(o)) for p, o in options.items() if len(o) == 1}))
+
+# part 2 - one big loop through every tile. SAT: one variable per edge between two tiles,
+# every tile has exactly 2 edges (or exactly its own 2 edges if it isn't damaged).
+# If the answer has several small loops, forbid that loop and solve again.
+edge_id = {}
+
+
+def edge(a, b):
+    key = (min(a, b), max(a, b))
+    if key not in edge_id:
+        edge_id[key] = len(edge_id) + 1
+    return edge_id[key]
+
+
+clauses = []
+for (r, c) in options:
+    ch = grid[r][c]
+    my_edges = []
+    for d in range(4):
+        nb = neighbour(r, c, d)
+        if ch != ".":
+            if nb is not None:
+                clauses.append([edge((r, c), nb)] if d in SHAPES[ch] else [-edge((r, c), nb)])
+        elif nb is not None:
+            my_edges.append(edge((r, c), nb))
+    if ch == ".":
+        e = my_edges
+        for i in range(len(e)):              # not 3 at once
+            for j in range(i + 1, len(e)):
+                for k in range(j + 1, len(e)):
+                    clauses.append([-e[i], -e[j], -e[k]])
+        for i in range(len(e)):              # at least 2: any len-1 of them has a true one
+            clauses.append(e[:i] + e[i + 1:])
+
+solver = Cadical153(bootstrap_with=clauses)
+id_edge = {v: k for k, v in edge_id.items()}
+while True:
+    solver.solve()
+    links = {}
+    for v in solver.get_model():
+        if v > 0:
+            a, b = id_edge[v]
+            links.setdefault(a, []).append(b)
+            links.setdefault(b, []).append(a)
+    # find the loops
+    loops = []
+    seen = set()
+    for p in options:
+        if p not in seen:
+            loop, stack = set(), [p]
+            while stack:
+                x = stack.pop()
+                if x not in loop:
+                    loop.add(x)
+                    stack.extend(links[x])
+            seen |= loop
+            loops.append(loop)
+    if len(loops) == 1:
+        break
+    for loop in loops:  # some edge has to leave this loop
+        clauses_out = []
+        for (r, c) in loop:
+            for d in range(4):
+                nb = neighbour(r, c, d)
+                if nb is not None and nb not in loop:
+                    clauses_out.append(edge((r, c), nb))
+        solver.add_clause(clauses_out)
+
+shape_of = {}
+for (r, c) in options:
+    dirs = {d for d in range(4) if neighbour(r, c, d) in links[(r, c)]}
+    shape_of[(r, c)] = [s for s in SHAPES if SHAPES[s] == dirs][0]
+print(print_time(shape_of))

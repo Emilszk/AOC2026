@@ -1,15 +1,10 @@
 from collections import Counter
-from math import prod
-from common import read_input
 
-def part1(text):
-    c = Counter(int(x) for x in text.split())
-    return prod(k for k, _ in c.most_common(3))
+nums = [int(x) for x in open("inputs/day01.txt").read().split()]
+counts = Counter(nums)
+by_count = sorted(counts, key=lambda k: counts[k])
 
-def part2(text):
-    c = Counter(int(x) for x in text.split())
-    return prod(k for k, _ in sorted(c.items(), key=lambda kv: kv[1])[:3])
-
-if __name__ == "__main__":
-    t = read_input(1)
-    print(part1(t)); print(part2(t))
+most = by_count[-3:]
+least = by_count[:3]
+print(most[0] * most[1] * most[2])
+print(least[0] * least[1] * least[2])

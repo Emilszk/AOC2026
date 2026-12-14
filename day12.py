@@ -1,88 +1,81 @@
-import re, heapq
-from collections import deque, defaultdict
-from common import read_input
+import heapq
+from collections import deque
 
-def parse(text):
-    rooms = {}
-    for m in re.finditer(r'Room "(.)":\s*\n(.*?)(?=Room "|\Z)', text, re.S):
-        blocks = [b.split() for b in m[2].strip().split('\n\n') if b.strip()]
-        rooms[m[1]] = (blocks[0], blocks[1])
-    return rooms
+# read the rooms: name -> (recursive grid of names, mundane grid of walls)
+rooms = {}
+for part in open("inputs/day12.txt").read().split('Room "')[1:]:
+    name = part[0]
+    blocks = part.split(":", 1)[1].strip().split("\n\n")
+    rooms[name] = (blocks[0].split(), blocks[1].split())
 
-def border_cells(n):
-    return {(r, c) for r in range(n) for c in range(n) if r in (0, n-1) or c in (0, n-1)}
+# The full map is way too big (19^10 x 19^10), so for every room type I only remember
+# "distance between two open cells on the edge of the block, if you can get from one to
+# the other inside the block". Then a bigger block is just a grid of smaller blocks and
+# I glue those distances together with Dijkstra. Turns out almost all edge cells are dead
+# ends, so these lists stay tiny.
 
-def mundane_summary(tile):
-    """distances between all pairs of open border cells of a mundane tile that are connected"""
-    n = len(tile)
-    free = {(r, c) for r in range(n) for c in range(n) if tile[r][c] == '.'}
-    ports = sorted(free & border_cells(n))
-    summ = {}
-    for p in ports:
-        d = {p: 0}; q = deque([p])
+
+def edge_cells(n, cells):
+    return [p for p in cells if p[0] in (0, n - 1) or p[1] in (0, n - 1)]
+
+
+def small_block(walls):
+    n = len(walls)
+    free = {(r, c) for r in range(n) for c in range(n) if walls[r][c] == "."}
+    dists = {}
+    for a in edge_cells(n, free):
+        seen = {a: 0}
+        q = deque([a])
         while q:
             r, c = q.popleft()
-            for nb in ((r-1, c), (r+1, c), (r, c-1), (r, c+1)):
-                if nb in free and nb not in d:
-                    d[nb] = d[(r, c)] + 1; q.append(nb)
-        for p2 in ports:
-            if p2 != p and p2 in d:
-                summ[(p, p2)] = d[p2]
-    return n, summ
+            for p in [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]:
+                if p in free and p not in seen:
+                    seen[p] = seen[(r, c)] + 1
+                    q.append(p)
+        for b in edge_cells(n, free):
+            if b != a and b in seen:
+                dists[(a, b)] = seen[b]
+    return n, dists
 
-def compose(grid, subs):
-    """grid: k x k of room names; subs: name -> (size, summary). Returns (size, summary)."""
-    k = len(grid)
-    s = subs[grid[0][0]][0]
-    N = s * k
-    adj = defaultdict(list)
-    nodes = set()
-    for R in range(k):
-        for C in range(k):
-            _, summ = subs[grid[R][C]]
-            for ((r1, c1), (r2, c2)), d in summ.items():
-                a = (R*s + r1, C*s + c1); b = (R*s + r2, C*s + c2)
-                adj[a].append((b, d)); nodes.add(a); nodes.add(b)
-    for (r, c) in nodes:   # crossings between neighbouring sub-blocks
-        for nb in ((r-1, c), (r+1, c), (r, c-1), (r, c+1)):
-            if nb in nodes and (nb[0] // s, nb[1] // s) != (r // s, c // s):
-                adj[(r, c)].append((nb, 1))
-    outer = [p for p in nodes if p[0] in (0, N-1) or p[1] in (0, N-1)]
-    outer_set = set(outer)
-    summ = {}
-    for src in outer:
-        dist = {src: 0}; pq = [(0, src)]
-        while pq:
-            d, u = heapq.heappop(pq)
-            if d > dist[u]: continue
-            for v, w in adj[u]:
-                nd = d + w
-                if nd < dist.get(v, 1 << 62):
-                    dist[v] = nd; heapq.heappush(pq, (nd, v))
-        for t in outer:
-            if t != src and t in dist:
-                summ[(src, t)] = dist[t]
-    return N, summ
 
-def summaries(rooms, levels):
-    cur = {x: mundane_summary(rooms[x][1]) for x in rooms}
-    for _ in range(levels):
-        cur = {x: compose(rooms[x][0], cur) for x in rooms}
-    return cur
+def big_block(layout, blocks):
+    s = blocks[layout[0][0]][0]  # size of one small block
+    n = s * len(layout)
+    graph = {}
+    for R, row in enumerate(layout):
+        for C, name in enumerate(row):
+            for ((r1, c1), (r2, c2)), d in blocks[name][1].items():
+                a = (R * s + r1, C * s + c1)
+                b = (R * s + r2, C * s + c2)
+                graph.setdefault(a, []).append((b, d))
+                graph.setdefault(b, [])
+    # stepping from one small block into the next one costs 1
+    for (r, c) in graph:
+        for p in [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]:
+            if p in graph and (p[0] // s, p[1] // s) != (r // s, c // s):
+                graph[(r, c)].append((p, 1))
+    outside = edge_cells(n, graph)
+    dists = {}
+    for a in outside:
+        best = {a: 0}
+        heap = [(0, a)]
+        while heap:
+            d, x = heapq.heappop(heap)
+            if d > best[x]:
+                continue
+            for y, w in graph[x]:
+                if d + w < best.get(y, 10 ** 30):
+                    best[y] = d + w
+                    heapq.heappush(heap, (d + w, y))
+        for b in outside:
+            if b != a and b in best:
+                dists[(a, b)] = best[b]
+    return n, dists
 
-def left_right(rooms, start='T', expansions=8):
-    # the map is room `start` in recursive mode, expanded `expansions` more times, then mundane
-    S = summaries(rooms, expansions + 1)
-    N, summ = S[start]
-    best = None
-    for ((r1, c1), (r2, c2)), d in summ.items():
-        if c1 == 0 and c2 == N - 1:
-            best = d if best is None else min(best, d)
-    return best
 
-def part1(text):
-    return left_right(parse(text))
+blocks = {name: small_block(rooms[name][1]) for name in rooms}
+for _ in range(9):  # room T + 8 expansions = 9 levels above the mundane rooms
+    blocks = {name: big_block(rooms[name][0], blocks) for name in rooms}
 
-if __name__ == "__main__":
-    print(part1(read_input(12)))
-    print("część 2: gwiazdka za ukończenie wszystkich dni")
+n, dists = blocks["T"]
+print(min(d for ((r1, c1), (r2, c2)), d in dists.items() if c1 == 0 and c2 == n - 1))
